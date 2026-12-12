@@ -22,6 +22,7 @@ uniform float uMinute;
 uniform float uHeight;
 uniform float uTitle;
 uniform float uEm;
+uniform float uSunriseY;
 
 out vec4 fragColor;
 
@@ -72,8 +73,10 @@ void main() {
   // back to the timer. Under Reduce Motion use a uniform dissolve.
   float radius = length(q);
   float end = length(max(uFocus,uSize-uFocus))/unit;
-  float front = mix(-0.1,end+0.1,uDay) - radius;
-  float sun = uStill > 0.5 ? uDay : smoothstep(-0.045,0.045,front);
+  float sunDistance = length(p-vec2(uFocus.x,uSunriseY))/unit;
+  float front = mix(-0.49,end+0.49,uDay) - sunDistance;
+  front += 0.22*crest*sin(uDay*3.14159);
+  float sun = uStill > 0.5 ? uDay : smoothstep(-0.48,0.48,front);
   float dawn = min(uFlood,2.0-uFlood);
   float burst = mix(-0.32,end+0.32,dawn)-radius;
   float flash = uStill > 0.5 ? dawn : smoothstep(-0.32,0.32,burst);
@@ -139,7 +142,7 @@ void main() {
       day += strength*(pool*vec3(0.0,0.63,0.46)+glimmer*0.25);
     }
     vec3 color = mix(night,day,sun);
-    if (uStill < 0.5) color += vec3(0.85,0.46,0.25)*glow(front*85.0);
+    if (uStill < 0.5) color += vec3(0.33,0.12,0.015)*glow(front*3.4)*sin(uDay*3.14159);
     if (flash > 0.0) {
       // At zero the outgoing wave leaves a warm afterglow in the sky.
       float horizon = q.y - 0.09*a - 0.05*b;
@@ -175,8 +178,14 @@ void main() {
   // empty part of the number while the waterline stays true to time.
   float tension = smoothstep(0.55,1.0,dusk);
   float pulse = height + 0.10*sin(x*5.2-t*1.3) - 0.43*cos(t*3.14159);
-  ink += vec3(0.12,0.26,0.16)*glow(pulse*19.0)*tension;
-  ink += vec3(0.14,0.17,0.08)*glow(line*12.0)*tension;
+  // The last wave leaves a rose reflection just above the true level.
+  // Shrink it to nothing during the final second.
+  float rim = line + smoothstep(0.0,0.025,uMinute)*(0.114+0.036*a);
+  vec3 rose = mix(vec3(1.0,0.76,0.91),vec3(1.0,0.38,0.65),smoothstep(-0.012,0.012,rim));
+  rose += vec3(0.19,0.48,0.41)*glow(rim*55.0);
+  rose += vec3(0.06,0.15,0.11)*glow(pulse*13.0);
+  ink = mix(ink,rose,tension*(1.0-glass));
+  plum += vec3(0.20,0.035,0.008)*glow((height-0.41-crest)*6.0)*(1.0-smoothstep(0.0,0.22,uMinute))*uSpread;
   if (uMode > 2.5) {
     float dial = height - 0.06 - crest*0.48;
     plum += vec3(0.53,0.045,0.11)*smoothstep(-0.05,0.05,dial) + vec3(0.5,0.36,0.07)*glow(dial*50.0);
@@ -187,8 +196,13 @@ void main() {
   }
   // The watch is one object. Switch the whole silhouette as the sun
   // reaches its pivot so the moving rim cannot bisect the hand.
-  float dayInk = uMode > 2.5 ? step(0.10,uDay) : step(0.5,sun);
+  float dayInk = step(uMode > 2.5 ? 0.22 : 0.45,uDay);
   ink = mix(ink,plum,dayInk);
-  ink = mix(ink,vec3(1.0,0.98,0.86),flash);
+  // The expanding alarm lights the numerals with the same moving
+  // horizon as the sky, then reveals the new minute starting empty.
+  float fireline = height - crest*0.8 - 0.14*sin(t*2.1);
+  vec3 lit = mix(vec3(1.0,0.98,0.86),vec3(1.0,0.76,0.31),smoothstep(-0.012,0.012,fireline));
+  lit += vec3(0.15,0.34,0.58)*glow(fireline*39.0);
+  ink = mix(ink,uMode > 1.5 ? vec3(1.0,0.98,0.86) : lit,flash);
   fragColor = vec4(ink*uAlpha,uAlpha);
 }

@@ -85,6 +85,7 @@ final class ScenePainter extends CustomPainter {
   final ui.FragmentProgram program;
   final _pool = <ui.FragmentShader>[];
   var _used = 0;
+  double _sunriseY = 0;
   final _labels = <(String, double, double), TextPainter>{};
   final _placed = <(Path, double, double, double, double), Path>{};
 
@@ -95,27 +96,31 @@ final class ScenePainter extends CustomPainter {
     _used = 0;
     final s = scene;
 
+    final feedAlpha = s.selecting ? 1.0 : 1 - s.spread;
+    final items = feedAlpha > 0.01
+        ? feedItems(s.dial, g, spread: s.selecting ? 0 : s.spread, caption: s.captionAlpha)
+        : const <FeedItem>[];
+    _sunriseY = s.selecting && items.isNotEmpty && items.first.value == stopwatchValue
+        ? items.first.center.dy
+        : g.heroCenter.dy;
     canvas.drawRect(Offset.zero & size, Paint()..shader = _shader(size, g, 0, 1));
 
     if (s.day < 1) _sky(canvas, size);
-    final feedAlpha = s.selecting ? 1.0 : 1 - s.spread;
-    if (feedAlpha > 0.01) {
-      for (final item in feedItems(s.dial, g, spread: s.selecting ? 0 : s.spread, caption: s.captionAlpha)) {
-        final isCenter = item.distance.abs() < 0.5;
-        if (!s.selecting && isCenter) continue;
-        final alpha = item.alpha * (isCenter ? s.enter : feedAlpha);
-        if (alpha < 0.01) continue;
-        final t = (1 - item.distance.abs()).clamp(0.0, 1.0);
-        _glyphs(
-          canvas,
-          item.text,
-          center: item.center,
-          scale: item.scale,
-          wdth: item.wdth,
-          body: Body.neighbor + (Body.selecting - Body.neighbor) * t,
-          paint: Paint()..shader = _shader(size, g, item.value == stopwatchValue ? 3 : 1, alpha),
-        );
-      }
+    for (final item in items) {
+      final isCenter = item.distance.abs() < 0.5;
+      if (!s.selecting && isCenter) continue;
+      final alpha = item.alpha * (isCenter ? s.enter : feedAlpha);
+      if (alpha < 0.01) continue;
+      final t = (1 - item.distance.abs()).clamp(0.0, 1.0);
+      _glyphs(
+        canvas,
+        item.text,
+        center: item.center,
+        scale: item.scale,
+        wdth: item.wdth,
+        body: Body.neighbor + (Body.selecting - Body.neighbor) * t,
+        paint: Paint()..shader = _shader(size, g, item.value == stopwatchValue ? 3 : 1, alpha),
+      );
     }
 
     if (!s.selecting) _hero(canvas, size, g);
@@ -451,13 +456,14 @@ final class ScenePainter extends CustomPainter {
       final next = i + 1 < run.glyphs.length ? run.glyphs[i + 1].$2 : run.advance;
       final half = (next - x) / 2;
       if (text[i] == '+') {
-        final r = half * slot * 0.72 * sy;
+        // Keep the sign the same size through +9 → +10. Only the digits carry liquid.
+        final r = math.min(half * slot * 0.80, scene.geometry!.referenceHeight * 0.092) * sy;
         final c = Offset(left + (x + half) * slot, center.dy);
         final h = r * 0.23;
         final plus = Path()
           ..addRect(Rect.fromCenter(center: c, width: r * 2, height: h * 2))
           ..addRect(Rect.fromCenter(center: c, width: h * 2, height: r * 2));
-        canvas.drawPath(plus, paint);
+        canvas.drawPath(plus, Paint()..color = const Color(0xffffefc9).withValues(alpha: sy.clamp(0.0, 1.0)));
       } else {
         canvas.drawPath(_place(path, kx, ky, left + (x + half) * slot - half * kx, baseline), paint);
       }
@@ -507,7 +513,8 @@ final class ScenePainter extends CustomPainter {
       ..setFloat(i++, s.selecting ? (s.dial / maxMinutes).clamp(0.0, 1.0) : s.minute)
       ..setFloat(i++, s.selecting ? g.referenceHeight : g.inkHeight(g.fit(s.hero)))
       ..setFloat(i++, (g.heroCenter.dy - g.referenceHeight / 2 + g.safe.top) / 2)
-      ..setFloat(i++, g.labelSize);
+      ..setFloat(i++, g.labelSize)
+      ..setFloat(i++, _sunriseY);
     return shader;
   }
 
