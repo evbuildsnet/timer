@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/cupertino.dart' show CupertinoButton, CupertinoIcons;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../engine/readout.dart';
@@ -664,7 +666,7 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
       scene.geometry = Geometry(media.size, media.padding);
     }
 
-    return AnnotatedRegion<SystemUiOverlayStyle>(
+    final clock = AnnotatedRegion<SystemUiOverlayStyle>(
       value: _dayUi ? SystemUiOverlayStyle.dark : SystemUiOverlayStyle.light,
       child: Focus(
         focusNode: focusNode,
@@ -699,6 +701,29 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
           ),
         ),
       ),
+    );
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        clock,
+        if (session is Selecting)
+          Positioned(
+            right: media.padding.right + 6,
+            bottom: media.padding.bottom + 6,
+            child: CupertinoButton(
+              padding: const EdgeInsets.all(12),
+              onPressed: () =>
+                  launchUrl(Uri.https('timer.evbuilds.net', '/support.html'), mode: LaunchMode.externalApplication),
+              child: Icon(
+                CupertinoIcons.info,
+                size: 21,
+                color: _dayUi ? const Color(0xCC440622) : const Color(0xCCFFFFFF),
+                semanticLabel: 'Privacy and support',
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
