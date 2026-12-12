@@ -9,7 +9,7 @@ import '../glyphs/glyph_set.dart';
 abstract final class Weight {
   static const thin = 270.0;
 
-  static double bold(double wdth) => 790 + 150 * ((wdth - wdthMin) / 75).clamp(0.0, 1.0);
+  static double bold(double wdth) => 740 + 120 * ((wdth - wdthMin) / 75).clamp(0.0, 1.0);
 
   /// [body] 0 is the paused hairline, 1 the full numeral.
   static double at(double wdth, double body) => thin + (bold(wdth) - thin) * body;
@@ -28,13 +28,12 @@ typedef Fit = ({double wdth, double scale});
 
 /// Screen layout: where the hero lives and how big everything is.
 final class Geometry {
-  Geometry(this.size, EdgeInsets padding)
-    : safe = padding.deflateRect(Offset.zero & size) {
+  Geometry(this.size, EdgeInsets padding) : safe = padding.deflateRect(Offset.zero & size) {
     final landscape = safe.width > safe.height * 1.15;
-    final w = safe.width * (landscape ? 0.82 : 0.94);
+    final w = safe.width * (landscape ? 0.78 : 0.86);
     // Landscape leaves room above and below so the feed stays visible on desktops.
-    final h = safe.height * (landscape ? 0.52 : 0.6);
-    final center = Offset(safe.center.dx, safe.top + safe.height * (landscape ? 0.45 : 0.43));
+    final h = safe.height * (landscape ? 0.46 : 0.41);
+    final center = Offset(safe.center.dx, safe.top + safe.height * (landscape ? 0.44 : 0.435));
     heroBox = Rect.fromCenter(center: center, width: w, height: h);
     labelSize = (math.min(size.width, size.height) * 0.052).clamp(15.0, 30.0);
     captionSize = (labelSize * 0.66).clamp(12.0, 18.0);
@@ -91,16 +90,10 @@ final class Geometry {
       wdth = (lo + hi) / 2;
     }
     final axes = (wdth: wdth, wght: Weight.bold(wdth));
-    final scale = math.min(
-      heroBox.width / Glyphs.advance(text, axes),
-      boxHeight / Glyphs.figureHeight(axes),
-    );
-    // A lone plus at full figure height reads as a medical cross; let it breathe.
+    final scale = math.min(heroBox.width / Glyphs.advance(text, axes), boxHeight / Glyphs.figureHeight(axes));
+    // Reserve room above the watch face for its crown.
     return (wdth: wdth, scale: text == '+' ? scale * 0.62 : scale);
   }
-
-  /// Lowest point of the hero's label block (label plus caption), with breathing room.
-  double get labelBottom => heroCenter.dy + referenceHeight / 2 + labelBlock(1) + labelSize;
 
   /// Baseline of the label line, tucked under the hero's ink.
   double labelTop(String hero) {
@@ -135,7 +128,7 @@ List<FeedItem> feedItems(double position, Geometry g, {required double spread, d
     return 1 - (1 - small) * t;
   }
 
-  double alphaAt(double a) => a <= 1 ? 1 - 0.62 * a : 0.38 * math.max(0, 1 - (a - 1) * 0.7);
+  double alphaAt(double a) => a <= 1 ? 1 - 0.52 * a : 0.48 * math.max(0, 1 - (a - 1) * 0.57);
 
   final items = <FeedItem>[];
   final from = math.max(stopwatchValue, position.floor() - 3);

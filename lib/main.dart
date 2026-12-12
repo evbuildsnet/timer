@@ -39,7 +39,7 @@ class TimerApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return WidgetsApp(
       title: 'Übertime',
-      color: const Color(0xFF0B0A09),
+      color: const Color(0xFF060B23),
       debugShowCheckedModeBanner: false,
       builder: (context, _) => Stage(store: store, program: program),
     );

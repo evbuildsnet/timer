@@ -6,6 +6,18 @@ void main() {
   const t0 = 1000000;
   const minute = 60000;
 
+  test('the minute hand drains to zero, then fills in overtime', () {
+    double at(int ms) => minuteFraction(ms, still: false);
+    expect(at(-60000), 1);
+    expect(at(-30000), 0.5);
+    expect(at(-1), closeTo(1 / 60000, 1e-10));
+    expect(at(0), 0);
+    expect(at(30000), 0.5);
+    expect(at(60000), 0);
+    expect(minuteFraction(-59001, still: true), 1);
+    expect(minuteFraction(59999, still: true), 59 / 60);
+  });
+
   test('a timer runs past zero into stopwatch overtime', () {
     final running = const Selecting(25).activate(t0);
     expect(readoutOf(running, t0, use24h: true).hero, '25');

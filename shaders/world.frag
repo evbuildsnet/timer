@@ -1,50 +1,29 @@
 #version 460 core
 #include <flutter/runtime_effect.glsl>
 
-// One program paints the whole scene. uMode picks what this draw is:
-//   0 = world (background + tide), 1 = numeral, 2 = label.
-// Numerals and labels re-evaluate the same tide surface, so whatever sits
-// under the waterline changes color in perfect sync with the background.
-
+// The same field shades the sky, type and labels so a wave or a mode
+// change can pass through a number without losing its silhouette.
 uniform vec2 uSize;
 uniform float uTime;
-uniform float uDay;     // 0 night (timer) .. 1 day (stopwatch)
-uniform float uTide;    // 0..1 fill height from the bottom
-uniform float uWave;    // 0 still .. 1 alive
-uniform float uFlood;   // 0..1 flood rises, 1..2 flood drains (fades under Reduce Motion)
-uniform float uRipple;  // decaying per-second pulse
-uniform float uDim;     // 0 awake .. 1 paused
-uniform float uMode;
+uniform float uDay;
+uniform float uTide;
+uniform float uWave;
+uniform float uFlood;
+uniform float uRipple;
+uniform float uDim;
+uniform float uMode; // background, type, label, picker watch
 uniform float uAlpha;
-uniform vec2 uFocus;    // hero center in px, for the light pool
-uniform float uStill;   // 1 under Reduce Motion
+uniform vec2 uFocus;
+uniform float uStill;
+uniform float uDusk;
+uniform float uEmber;
+uniform float uSpread;
+uniform float uMinute;
+uniform float uHeight;
+uniform float uTitle;
+uniform float uEm;
 
 out vec4 fragColor;
-
-// ÜberCharge palette: a HUD-dark room with a BLU charge draining (timer), a
-// HUD-cream room with a RED charge building (stopwatch and overtime), and a
-// RED invulnerability flash when time runs out.
-const vec3 NIGHT_BG = vec3(0.047, 0.043, 0.040);
-const vec3 NIGHT_POOL = vec3(0.112, 0.100, 0.092);
-const vec3 NIGHT_TIDE_TOP = vec3(0.070, 0.175, 0.500);
-const vec3 NIGHT_TIDE_DEEP = vec3(0.012, 0.030, 0.115);
-const vec3 NIGHT_SHEEN = vec3(0.560, 0.790, 1.000);
-const vec3 NIGHT_LINE = vec3(0.520, 0.800, 1.000);
-const vec3 NIGHT_INK = vec3(0.925, 0.890, 0.800);
-const vec3 NIGHT_INK_SUBMERGED = vec3(0.800, 0.900, 1.000);
-
-const vec3 DAY_BG = vec3(0.925, 0.890, 0.812);
-const vec3 DAY_POOL = vec3(0.958, 0.932, 0.872);
-const vec3 DAY_TIDE_TOP = vec3(0.690, 0.135, 0.105);
-const vec3 DAY_TIDE_DEEP = vec3(0.360, 0.035, 0.035);
-const vec3 DAY_SHEEN = vec3(1.000, 0.640, 0.540);
-const vec3 DAY_LINE = vec3(0.520, 0.060, 0.050);
-const vec3 DAY_INK = vec3(0.165, 0.145, 0.135);
-const vec3 DAY_INK_SUBMERGED = vec3(0.985, 0.940, 0.860);
-
-const vec3 FLOOD = vec3(0.740, 0.105, 0.085);
-const vec3 FLOOD_SHEEN = vec3(1.000, 0.700, 0.600);
-const vec3 FLOOD_INK = vec3(1.000, 0.950, 0.880);
 
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -52,93 +31,154 @@ float hash(vec2 p) {
   return fract(p.x * p.y);
 }
 
-float surfaceAt(float x, float level, float amp) {
-  float t = uTime;
-  float w = sin(x * 0.011 + t * 0.70) * 0.55
-          + sin(x * 0.027 - t * 1.10) * 0.30
-          + sin(x * 0.061 + t * 1.90) * 0.15;
-  float cx = x - uSize.x * 0.5;
-  float ripple = uRipple * sin(abs(cx) * 0.045 - t * 9.0) * exp(-abs(cx) / (uSize.x * 0.45));
-  return level + amp * w + ripple * 5.0;
+float glow(float x) {
+  return 1.0 / (1.0 + x*x);
 }
 
-// The glossy, environment-mapped shine of an invulnerable charge: two drifting
-// diagonal streaks bent by a slow warp. Static when time is frozen.
-float sheen(vec2 p) {
-  vec2 u = p / uSize.y;
-  float t = uTime;
-  float warp = sin(u.y * 7.0 + t * 0.9) * 0.05 + sin(u.x * 5.0 - t * 0.7) * 0.04;
-  float d = u.x * 0.8 + u.y * 0.6 + warp;
-  float a = pow(0.5 + 0.5 * sin(d * 6.0 - t * 1.1), 14.0);
-  float b = pow(0.5 + 0.5 * sin(d * 2.3 + t * 0.6 + 1.7), 4.0) * 0.6;
-  float c = pow(0.5 + 0.5 * sin(d * 17.0 - t * 1.6 + 0.4), 30.0) * 0.5;
-  return a + b + c;
+// Two edges of a twisting sheet. A fold compresses its threads into
+// a bright caustic. Scale to the short side even in landscape.
+vec3 silk(float y, float a, float b, vec3 color, float pitch) {
+  float width = abs(b-a) + 0.001;
+  float v = (y-min(a,b))/width;
+  float band = max(0.0, 4.0*v*(1.0-v));
+  float thread = 0.5 + 0.5*cos(v*pitch);
+  float threads = mix(0.4, thread*thread, smoothstep(0.06,0.24,width));
+  float edge = abs(y-a);
+  float sheen = glow(edge*15.0) * 0.34 + glow(edge*90.0) * 0.38;
+  return color * (band*(0.22 + threads*0.12) + sheen)
+       + vec3(0.8,0.92,1.0) * glow(edge*550.0)*0.58;
 }
 
 void main() {
   vec2 p = FlutterFragCoord().xy;
+  vec2 uv = p/uSize;
+  float unit = min(uSize.x,uSize.y);
+  vec2 q = (p-uFocus)/unit;
+  float t = uTime;
+  float x = q.x;
+  float level = mix(0.91,0.09,uTide) - 0.33*uDay*(1.0-uSpread);
+  float y = (uv.y - level)*uSize.y/unit;
+  // Over a long session the ribbons slowly trade broad swells for
+  // tightly folded pleats, while each beat launches a shorter ripple.
+  x *= 1.0 + 0.38*sin(t*0.094) + 0.19*sin(t*0.17);
+  float a = sin(x*4.5 + t*0.43) + 0.48*sin(x*8.4 - t*0.62);
+  float b = cos(x*5.9 - t*0.36) + 0.41*sin(x*10.0 + t*0.51);
+  float crest = (0.078*a + 0.044*b) * (0.52 + 0.48*uWave);
+  crest += uRipple * 0.037*cos(12.0*x);
+  float d = y-crest;
+  float wet = smoothstep(-0.002,0.002,d);
 
-  float present = smoothstep(0.0, 0.015, uTide);
-  float level = mix(uSize.y + 24.0, uSize.y * (1.0 - uTide), present);
-  float amp = (3.0 + 6.0 * uWave) * present * (1.0 - uDim * 0.8);
-  float surface = surfaceAt(p.x, level, amp);
-  float under = smoothstep(surface - 0.8, surface + 0.8, p.y);
-
-  // The flood rises over everything, then drains back down into the day tide.
-  // Under Reduce Motion it fades in place instead.
-  float rise = clamp(uFlood, 0.0, 1.0);
-  float drain = uStill > 0.5 ? 0.0 : smoothstep(0.0, 1.0, clamp(uFlood - 1.0, 0.0, 1.0));
-  float fade = (uStill > 0.5 ? clamp(2.0 - uFlood, 0.0, 1.0) : 1.0) * step(0.0001, uFlood);
-  float floodLevel = mix(mix(uSize.y + 40.0, -60.0, rise), uSize.y + 40.0, drain);
-  float floodSurface = surfaceAt(p.x * 1.3 + 40.0, floodLevel, 14.0 * (1.0 - rise * 0.6 * (1.0 - drain)));
-  float flooded = smoothstep(floodSurface - 1.0, floodSurface + 1.0, p.y) * fade;
-  float shine = sheen(p) * (1.0 - uDim * 0.75);
+  // A radial sunrise opens behind the digits. Reverse it on the way
+  // back to the timer. Under Reduce Motion use a uniform dissolve.
+  float radius = length(q);
+  float end = length(max(uFocus,uSize-uFocus))/unit;
+  float front = mix(-0.1,end+0.1,uDay) - radius;
+  float sun = uStill > 0.5 ? uDay : smoothstep(-0.045,0.045,front);
+  float dawn = min(uFlood,2.0-uFlood);
+  float flash = uStill > 0.5 ? dawn : smoothstep(-0.08,0.08,mix(-0.1,end+0.1,dawn)-radius);
+  float dusk = uDusk;
+  float heat = uEmber;
+  float hue = 0.5+0.5*sin(x*3.4 + t*0.32 + 1.7*a);
 
   if (uMode < 0.5) {
-    vec2 q = (p - uFocus) / vec2(uSize.x, uSize.y * 0.7);
-    float pool = exp(-dot(q, q) * 2.6);
-    vec3 night = mix(NIGHT_BG, NIGHT_POOL, pool * (1.0 - uDim * 0.6));
-    vec3 day = mix(DAY_BG, DAY_POOL, pool);
-
-    float depth = clamp((p.y - surface) / (uSize.y * 0.6), 0.0, 1.0);
-    // Chrome: a bright horizon just under the surface, streaks below it.
-    float horizon = exp(-max(p.y - surface, 0.0) / (uSize.y * 0.08));
-    vec3 nightTide = mix(NIGHT_TIDE_TOP, NIGHT_TIDE_DEEP, depth) + NIGHT_SHEEN * (shine * 0.30 + horizon * 0.14);
-    vec3 dayTide = mix(DAY_TIDE_TOP, DAY_TIDE_DEEP, depth) + DAY_SHEEN * (shine * 0.24 + horizon * 0.10);
-    night = mix(night, nightTide, under * (1.0 - uDim * 0.35));
-    day = mix(day, dayTide, under);
-
-    float d = p.y - surface;
-    float line = exp(-abs(d) / 1.4) + exp(-max(d, 0.0) / 22.0) * 0.35 * under + exp(-abs(d) / 60.0) * 0.08;
-    line *= present * (1.0 - uDim * 0.55);
-    night += NIGHT_LINE * line * 0.9;
-    day = mix(day, DAY_LINE, clamp(exp(-abs(d) / 1.2) * present, 0.0, 1.0) * 0.85);
-
-    vec3 color = mix(night, day, uDay);
-    float floodLine = exp(-abs(p.y - floodSurface) / 3.0) * fade;
-    color = mix(color, FLOOD + FLOOD_SHEEN * shine * 0.28, flooded);
-    color += FLOOD_SHEEN * floodLine * 0.6;
-
-    vec2 v = (p / uSize) - 0.5;
-    color *= 1.0 - dot(v, v) * mix(0.42, 0.05, uDay);
-    color += (hash(p + fract(uTime) * 61.0) - 0.5) * 0.018;
-    fragColor = vec4(color, 1.0);
+    float w = 0.5+0.5*sin(3.0*x - t*0.24 + y*2.8);
+    vec3 sky = mix(vec3(0.016,0.027,0.116),vec3(0.046,0.087,0.25),glow(radius*1.5));
+    sky += vec3(0.205,-0.022,0.115)*dusk;
+    sky = mix(sky, mix(vec3(0.12,0.012,0.086),vec3(0.37,0.018,0.095),glow(radius*1.7)),heat);
+    vec3 sea = mix(vec3(0.005,0.32,0.85),vec3(0.112,0.16,0.75),w);
+    sea = mix(sea,vec3(0.65,0.05,0.48),dusk);
+    sea = mix(sea,vec3(0.66,0.054,0.075),heat);
+    vec3 blue = mix(vec3(0.04,0.81,1.0), vec3(0.35,0.18,1.0),hue);
+    blue = mix(blue,vec3(1.0,0.16,0.51),dusk*(0.34+0.66*hue));
+    blue = mix(blue,mix(vec3(1.0,0.53,0.015),vec3(1.0,0.05,0.075),hue),heat);
+    vec3 orange = mix(vec3(0.96,0.15,0.29),vec3(1.0,0.53,0.04),hue);
+    vec3 light = mix(blue,orange,sun);
+    float mid = 0.095*b-0.068*a+0.09;
+    float back = -0.08+0.07*b+0.04*sin(x*3.8+t*0.57);
+    vec3 ribbons = silk(y,crest,mid,light,157.08)
+      + silk(y,back,crest,light.brg*0.23+light*0.52,106.81)*0.64
+      + silk(y,mid,0.22-0.10*b+0.05*a,light,182.21)*0.53;
+    // Reserve quiet patches behind the moving label, mode and minute scale.
+    // Both the horizon and reflections fade here, never the typography.
+    vec2 pos = (p-uFocus)/uEm;
+    float title = glow((p.y-uTitle)/(1.95*uEm)) * glow(pos.x*0.135);
+    float foot = (p.y-uFocus.y-uHeight*0.5)/uEm;
+    float label = glow((foot-2.0)*0.58) * glow(pos.x*0.135);
+    float scale = glow((foot-7.2+0.026*pos.x*pos.x)*0.54);
+    float shelter = min(1.0,1.55*title+1.2*label+scale*0.90);
+    shelter = mix(glow(q.x*4.0),shelter,uSpread);
+    // At half-time the two horizons can coincide. Prioritize the
+    // minute hand by diffusing the distant crest behind the figures.
+    float nearInk = glow(((p.y-uFocus.y)/uHeight - 0.5 + uMinute)*5.0);
+    shelter = max(shelter,nearInk*uSpread*0.94);
+    float quiet = 1.0 - 0.96*shelter;
+    float soft = smoothstep(-0.19,0.19,d);
+    wet = mix(wet,soft,smoothstep(0.48,0.86,shelter));
+    vec3 night = mix(sky,sea,wet*(0.86+0.14*glow(d*1.8)));
+    night += blue*(0.20*glow(d*5.5)+0.06*glow(d*1.8))*quiet;
+    night += ribbons*(0.47+0.09*uRipple)*quiet;
+    night *= 1.0 - smoothstep(0.55,1.0,dusk)*smoothstep(0.8,1.0,uv.y)*0.43;
+    night = mix(night,sky,0.105*shelter);
+    vec3 day = mix(vec3(1.0,0.96,0.80),vec3(1.0,0.68,0.43),glow(d*1.8));
+    day = mix(day,mix(vec3(1.0,0.63,0.37),vec3(1.0,0.46,0.41),w),wet);
+    day += ribbons*vec3(0.26,0.88,0.64)*quiet;
+    day += vec3(0.0,0.12,0.04)*glow(d*5.0);
+    day = mix(day,vec3(1.0,0.85,0.59),0.08*shelter);
+    // A reflection near the lower edge follows the second hand. Let
+    // the real wave take its place when the remaining tide is low.
+    if (uv.y > 0.74) {
+      float depth = (uv.y-0.94)*uSize.y/unit;
+      float reflected = 0.051*b - 0.039*a + 0.024*cos(6.2*x+t*0.85);
+      float dist = depth - reflected;
+      float catchlight = glow((uv.x-0.09-uMinute*0.82)*4.0);
+      float strength = smoothstep(0.74,0.90,uv.y)*mix(uDay,smoothstep(0.04,0.34,uTide),uSpread);
+      vec3 pool = light*(0.4+catchlight*0.37)*glow(dist*8.0);
+      vec3 glimmer = silk(depth,reflected,0.046*a+0.05,light,60.0);
+      night += (1.0 - 0.74*night)*strength*(pool*0.64 + glimmer*0.36);
+      day += strength*(pool*vec3(0.0,0.63,0.46)+glimmer*0.25);
+    }
+    vec3 color = mix(night,day,sun);
+    if (uStill < 0.5) color += vec3(0.85,0.46,0.25)*glow(front*85.0);
+    color = mix(color, vec3(0.74,0.04,0.12)+vec3(0.1,0.17,0.03)*glow(radius*2.6)+ribbons*0.3,flash);
+    color *= 1.0-0.34*uDim*(1.0-sun);
+    color += (hash(floor(p*2.0))-0.5)*0.024;
+    fragColor = vec4(color,1.0);
     return;
   }
 
-  // Submerged numerals turn to polished metal and catch the same streaks.
-  float glint = clamp(shine, 0.0, 1.0) * 0.6;
-  vec3 nightInk = mix(NIGHT_INK, mix(NIGHT_INK_SUBMERGED, vec3(1.0), glint), under);
-  vec3 dayInk = mix(DAY_INK, mix(DAY_INK_SUBMERGED, vec3(1.0), glint), under);
-  nightInk *= 1.0 - uDim * (uMode > 1.5 ? 0.0 : 0.28);
-  // A soft top-down light on the night numerals.
-  nightInk *= 0.94 + 0.06 * smoothstep(uSize.y, 0.0, p.y);
-  // Ink flips (a step, never a fade) where the backdrop crosses mid-grey, so
-  // numerals never melt into the backdrop while the world changes rooms.
-  vec3 ink = mix(nightInk, dayInk, step(0.5, uDay));
-  // Like the room flip, ink switches where the flood is, never fading through grey.
-  ink = mix(ink, FLOOD_INK, smoothstep(0.4, 0.6, flooded));
-
-  float alpha = uAlpha * (uMode > 1.5 ? 0.82 : 1.0);
-  fragColor = vec4(ink * alpha, alpha);
+  // The sky tracks the whole session. Inside the figures one minute
+  // empties or fills, with the same wave refracted at a smaller scale.
+  float height = (p.y-uFocus.y)/uHeight;
+  float line = height - 0.5 + uMinute - crest*0.47*sin(uMinute*3.14159)
+    - sun*0.043*sin(x*8.0+t*1.6)*smoothstep(0.0,0.09,min(uMinute,1.0-uMinute));
+  float show = mix(1.0-smoothstep(0.47,0.55,abs(height)),1.0,uSpread);
+  float glass = smoothstep(-0.008,0.008,line) * show;
+  float shine = glow(line * 80.0) + 0.29*glow((line - 0.037)*150.0);
+  float w = 0.5 + 0.5*sin(x*4.0+height*3.0+t*0.65);
+  vec3 pearl = mix(vec3(0.955,0.99,1.0),vec3(1.0,0.62,0.85),dusk);
+  pearl = mix(pearl,vec3(1.0,0.95,0.78),heat);
+  vec3 ice = mix(vec3(0.41,1.0,0.90),vec3(0.46,0.88,1.0),w);
+  ice = mix(ice,vec3(1.0,0.51,0.75),smoothstep(0.0,0.55,dusk));
+  ice = mix(ice,vec3(1.0,0.74,0.26),heat);
+  vec3 ink = mix(pearl,ice,glass);
+  ink += shine * vec3(0.62,0.46,0.58)*show;
+  vec3 plum = mix(vec3(0.235,0.018,0.163),vec3(0.665,0.026,0.104),smoothstep(-0.041,0.041,line)*uSpread);
+  plum += vec3(0.54,0.53,0.23)*glow(line*53.0)*uSpread;
+  // In the final seconds, a pulse of reflected light runs through the
+  // empty part of the number while the waterline stays true to time.
+  float tension = smoothstep(0.55,1.0,dusk);
+  float pulse = height + 0.10*sin(x*5.2-t*1.3) - 0.43*cos(t*3.14159);
+  ink += vec3(0.12,0.26,0.16)*glow(pulse*19.0)*tension;
+  ink += vec3(0.14,0.17,0.08)*glow(line*12.0)*tension;
+  if (uMode > 2.5) {
+    float dial = height - 0.06 - crest*0.48;
+    plum += vec3(0.53,0.045,0.11)*smoothstep(-0.05,0.05,dial) + vec3(0.5,0.36,0.07)*glow(dial*50.0);
+  }
+  if (uMode > 1.5 && uMode < 2.5) {
+    ink = vec3(0.96,0.98,1.0);
+    plum = vec3(0.25,0.025,0.08);
+  }
+  ink = mix(ink,plum,step(0.5,sun));
+  ink = mix(ink,vec3(1.0,0.98,0.86),step(0.5,flash));
+  fragColor = vec4(ink*uAlpha,uAlpha);
 }

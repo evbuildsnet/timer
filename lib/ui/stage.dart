@@ -78,7 +78,7 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
   final enter = Spring(1, stiffness: 260, dampingRatio: 0.72);
   final caption = Spring(0, stiffness: 80, dampingRatio: 1);
   final rest = Spring(1, stiffness: 160, dampingRatio: 1);
-  late final _springs = [day, tide, wave, dim, spread, body, press, nudge, enter, caption, rest];
+  late final _springs = [day, tide, wave, dusk, ember, dim, spread, body, press, nudge, enter, caption, rest];
 
   double _lastFrameAt = 0;
   Timer? _idle;
@@ -89,7 +89,8 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
   int _lastClick = -1;
   int? _lastSigned;
   double? _floodClock;
-  String _lastLabel = '';
+  final dusk = Spring(0, stiffness: 55, dampingRatio: 1);
+  final ember = Spring(0, stiffness: 62, dampingRatio: 1);
   bool _dayUi = false;
   bool _awake = false;
   String _announced = '';
@@ -139,6 +140,7 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
   void didChangeDependencies() {
     super.didChangeDependencies();
     _still = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _wake();
     _use24h = kIsWeb
         ? !_twelveHourCountries.contains(View.of(context).platformDispatcher.locale.countryCode)
         : MediaQuery.alwaysUse24HourFormatOf(context);
@@ -188,11 +190,18 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
       for (final spring in [spread, body, dim, wave]) {
         spring.snap(spring.target);
       }
-      day.snap(readout.day ? 1 : 0);
-      tide.snap(readout.tide);
+      final signed = s.signedAt(now);
+      day.snap(s.isTimer ? 0 : 1);
+      ember.snap(s.isTimer && signed != null && signed >= 0 ? 1 : 0);
+      dusk.snap(_twilight(signed));
+      tide.snap(s is Selecting ? readout.tide * 0.07 : readout.tide);
       scene.hero = readout.hero;
     }
   }
+
+  // Shift into violet at the last minute, then towards hot pink at zero.
+  double _twilight(int? signed) =>
+      signed == null || signed < -60000 || signed >= 0 ? 0 : 0.55 + 0.45 * (1 + signed / 15000).clamp(0.0, 1.0);
 
   void _activate() {
     _wake();
@@ -204,7 +213,7 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
       _commit(Selecting(value).activate(now));
       scene
         ..hero = feedText(value)
-        ..entering = null;
+        ..ghost = null;
       enter.snap(1);
       press.velocity -= 9;
       tide.velocity += 1.2;
@@ -224,11 +233,11 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
     _wake();
     final landing = current.landingValue;
     final g = scene.geometry;
-    if (g != null) {
-      scene.ghosts.add(
-        Ghost(text: scene.hero, fit: g.fit(scene.hero), body: body.value, direction: 1, offset: nudge.value),
-      );
-    }
+    scene.ghost = g == null || _still
+        ? null
+        : Ghost(text: scene.hero, fit: g.fit(scene.hero), body: body.value, direction: 1, offset: nudge.value);
+    _floodClock = null;
+    scene.flood = 0;
     _commit(Selecting(landing));
     dial.snap(landing.toDouble());
     _feed = FeedScroll(landing.toDouble());
@@ -259,9 +268,8 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
 
   // ───────────────────────────── Frame loop
   //
-  // The ticker runs only while something moves. At rest a timer wakes the
-  // scene at ~20 fps for the breathing tide, or once per second when the
-  // water is still (paused, reduced motion).
+  // Run at display cadence during a session, at ~20 fps on the picker,
+  // once per second with reduced motion, and sleep while paused.
 
   void _wake() {
     _idle?.cancel();
@@ -273,7 +281,7 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
     final t = _clock.elapsedMicroseconds / 1e6;
     final dt = (t - _lastFrameAt).clamp(0.0, 0.05);
     _lastFrameAt = t;
-    final active = _update(dt, t);
+    final active = _update(dt);
     scene.repaint();
     if (active) {
       if (!ticker.isActive) _wake();
@@ -290,7 +298,7 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
   }
 
   /// Advances the world by [dt]. Returns true while anything is in motion.
-  bool _update(double dt, double t) {
+  bool _update(double dt) {
     final now = _now;
     final g = scene.geometry;
     var moving = _dialHeld || _dragging || _pointer != null;
@@ -353,10 +361,16 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
     if (current is! Selecting && readout.hero != scene.hero && g != null) {
       _tickHero(scene.hero, readout.hero, g, counting: readout.day ? 1 : -1);
     }
-    if (current is Running && readout.label != _lastLabel && _lastLabel.isNotEmpty && !_still) {
-      scene.ripple = 1;
-    }
-    _lastLabel = readout.label;
+    final overtime = current.isTimer && signed != null && signed >= 0;
+    final finalMinute = signed != null && signed >= -60000 && signed < 0;
+    dusk.target = _twilight(signed);
+    ember.target = overtime ? 1 : 0;
+    scene.mode = switch (current) {
+      Paused() => 'Paused',
+      _ when overtime => 'Overtime',
+      _ when finalMinute => 'Final minute',
+      _ => readout.day ? 'Stopwatch' : 'Timer',
+    };
 
     // The feed is at rest once input has paused and the dial has landed on a value.
     final atRest =
@@ -368,22 +382,18 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
 
     // World targets.
     final floodClock = _floodClock;
-    final flooding = floodClock != null && floodClock < _floodRise;
     if (current is Selecting) {
       final position = dial.value.clamp(0.0, maxMinutes.toDouble());
-      // Crossing toward `+` flips rooms in one animated move; a held drag never parks on grey.
+      // Crossing the watch face opens the sunrise, even on a held drag.
       // Hysteresis keeps a resting, trembling finger near the boundary from strobing.
       day.target = position < 0.4
           ? 1
           : position > 0.6
           ? 0
           : day.target;
-      // Preview the amount of time as water, kept below the label so the
-      // glowing waterline never runs through text.
-      final reach = g == null ? 0.3 : (g.size.height - g.labelBottom) / g.size.height;
-      tide.target = position <= 1 ? 0 : position / maxMinutes * reach;
+      tide.target = position / maxMinutes * 0.07;
     } else {
-      day.target = readout.day && !flooding ? 1 : 0;
+      day.target = current.isTimer ? 0 : 1;
       tide.target = readout.tide;
       // The tide creeps continuously; let the spring animate only real jumps
       // (the start surge, the minute wrap) so a resting scene stays idle.
@@ -420,18 +430,25 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
       moving = true;
     }
 
-    for (final ghost in scene.ghosts) {
-      ghost.progress += dt / (_still ? 0.12 : 0.32);
+    if (scene.ghost case final ghost?) {
+      ghost.progress += dt / 0.38;
+      if (_still || ghost.progress >= 1) scene.ghost = null;
+      moving |= scene.ghost != null;
     }
-    scene.ghosts.removeWhere((ghost) => ghost.progress >= 1);
-    moving |= scene.ghosts.isNotEmpty;
-    if (scene.enter >= 0.999 && enter.settled) scene.entering = null;
-    scene.ripple *= math.exp(-dt * 7);
-    if (scene.ripple < 0.2) scene.ripple = 0;
-    moving |= scene.ripple > 0;
 
+    // Keep the lighting, star drift and impulse phase frozen on pause.
+    final running = current is Running && !_still;
+    moving |= running;
+    final phase = ((signed ?? 0) % 1000) / 1000;
+    if (!_still && current is! Paused) {
+      scene.time += dt;
+      scene.drift += dt * (readout.day ? -1 : 1);
+    }
     scene
-      ..time = _still ? 0 : t
+      ..ripple = running ? math.sin(phase * math.pi) * math.exp(-phase * 5) * 4.5 : 0
+      ..minute = minuteFraction(signed ?? 0, still: _still)
+      ..dusk = dusk.value
+      ..ember = ember.value
       ..selecting = current is Selecting
       ..feedRest = rest.value
       ..dial = dial.value
@@ -448,10 +465,7 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
       ..captionAlpha = caption.value
       ..label = readout.label;
 
-    // Dark status-bar text whenever the backdrop is light: the day room, unless the
-    // red flood covers the top (it drains from the top down, or fades under Reduce Motion).
-    final flood = scene.flood;
-    final dayUi = scene.day > 0.5 && !(flood >= 0.93 && flood <= (_still ? 1.5 : 1.12));
+    final dayUi = scene.day > (_still ? 0.5 : 0.78);
     final announced = current is Selecting
         ? selectionReadout(_selected, now, use24h: _use24h).announcement
         : readout.announcement;
@@ -489,25 +503,21 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
   }
 
   void _tickHero(String from, String to, Geometry g, {required double counting}) {
+    if (_still) {
+      scene.hero = to;
+      return;
+    }
     final sameShape = from.length == to.length;
-    final changed = sameShape ? [for (var i = 0; i < to.length; i++) from[i] != to[i]] : null;
-    scene.ghosts.add(
-      Ghost(
+    scene
+      ..hero = to
+      ..ghost = Ghost(
         text: from,
         fit: g.fit(from),
         body: body.value,
         direction: -counting,
         offset: nudge.value,
-        changed: changed,
-      ),
-    );
-    scene
-      ..hero = to
-      ..entering = changed ?? List.filled(to.length, true)
-      ..enterDirection = -counting;
-    enter
-      ..snap(0)
-      ..target = 1;
+        changed: sameShape ? [for (var i = 0; i < to.length; i++) from[i] != to[i]] : null,
+      );
   }
 
   void _celebrate() {
@@ -716,8 +726,8 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
             // action and the two-finger scrub (same as Esc).
             onDismiss: session is Selecting ? null : _escape,
             customSemanticsActions: session is Paused ? {const CustomSemanticsAction(label: 'Reset'): _reset} : null,
-            onIncrease: session is Selecting ? () => _moveDial(1) : null,
-            onDecrease: session is Selecting ? () => _moveDial(-1) : null,
+            onIncrease: session is Selecting && _selected < maxMinutes ? () => _moveDial(1) : null,
+            onDecrease: session is Selecting && _selected > stopwatchValue ? () => _moveDial(-1) : null,
             child: CustomPaint(painter: painter, size: Size.infinite),
           ),
         ),

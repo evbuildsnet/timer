@@ -39,7 +39,7 @@ Readout _selection(int value, int now, bool use24h) {
   if (value == stopwatchValue) {
     return const Readout(
       hero: '+',
-      label: 'stopwatch',
+      label: 'Stopwatch',
       day: true,
       tide: 0,
       announcement: 'Stopwatch',
@@ -96,4 +96,11 @@ String clockTime(DateTime time, {required bool use24h}) {
   if (use24h) return '${time.hour.toString().padLeft(2, '0')}:$minutes';
   final hour = time.hour % 12 == 0 ? 12 : time.hour % 12;
   return '$hour:$minutes ${time.hour < 12 ? 'am' : 'pm'}';
+}
+
+/// A countdown starts each minute full. Count-up starts each one empty.
+/// In reduced motion, keep the marker aligned with the rounded readout.
+double minuteFraction(int signedMs, {required bool still}) {
+  final ms = still ? signedMs - signedMs % 1000 : signedMs;
+  return ms < 0 ? 1 - ms % 60000 / 60000 : ms % 60000 / 60000;
 }
