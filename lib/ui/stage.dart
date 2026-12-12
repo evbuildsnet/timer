@@ -30,9 +30,6 @@ const _Feel _settle = (stiffness: 190, ratio: 0.84);
 const _slop = 9.0;
 const _resetDistance = 72.0;
 const _wheelResetDistance = 140.0;
-const _floodRise = 0.9;
-const _floodHold = 1.5;
-const _floodEnd = 2.7;
 
 /// A finished timer replays its silent alarm when you come back within this window.
 const _replayWindowMs = 15 * 60000;
@@ -68,7 +65,7 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
   // Motion.
   final dial = Spring(Session.defaultMinutes.toDouble(), stiffness: _settle.stiffness, dampingRatio: _settle.ratio);
   final day = Spring(0, stiffness: 70, dampingRatio: 1);
-  final tide = Spring(0, stiffness: 42, dampingRatio: 0.62);
+  final tide = Spring(0, stiffness: 32, dampingRatio: 1);
   final wave = Spring(1, stiffness: 30, dampingRatio: 1);
   final dim = Spring(0, stiffness: 120, dampingRatio: 1);
   final spread = Spring(0, stiffness: 200, dampingRatio: 0.9);
@@ -88,9 +85,8 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
   double _pausedWheel = 0;
   int _lastClick = -1;
   int? _lastSigned;
-  double? _floodClock;
-  final dusk = Spring(0, stiffness: 55, dampingRatio: 1);
-  final ember = Spring(0, stiffness: 62, dampingRatio: 1);
+  final dusk = Spring(0, stiffness: 23, dampingRatio: 1);
+  final ember = Spring(0, stiffness: 23, dampingRatio: 1);
   bool _dayUi = false;
   bool _awake = false;
   String _announced = '';
@@ -215,8 +211,6 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
         ..hero = feedText(value)
         ..ghost = null;
       enter.snap(1);
-      press.velocity -= 9;
-      tide.velocity += 1.2;
       if (!onboarded) widget.store.onboarded = onboarded = true;
       HapticFeedback.mediumImpact();
     } else {
@@ -236,8 +230,6 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
     scene.ghost = g == null || _still
         ? null
         : Ghost(text: scene.hero, fit: g.fit(scene.hero), body: body.value, direction: 1, offset: nudge.value);
-    _floodClock = null;
-    scene.flood = 0;
     _commit(Selecting(landing));
     dial.snap(landing.toDouble());
     _feed = FeedScroll(landing.toDouble());
@@ -357,20 +349,13 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
     _lastSigned = signed;
     _syncWakelock(current, signed);
 
-    // Hero ticks and the per-second ripple.
+    // Only roll digits whose value actually changed.
     if (current is! Selecting && readout.hero != scene.hero && g != null) {
       _tickHero(scene.hero, readout.hero, g, counting: readout.day ? 1 : -1);
     }
     final overtime = current.isTimer && signed != null && signed >= 0;
-    final finalMinute = signed != null && signed >= -60000 && signed < 0;
     dusk.target = _twilight(signed);
     ember.target = overtime ? 1 : 0;
-    scene.mode = switch (current) {
-      Paused() => 'Paused',
-      _ when overtime => 'Overtime',
-      _ when finalMinute => 'Final minute',
-      _ => readout.day ? 'Stopwatch' : 'Timer',
-    };
 
     // The feed is at rest once input has paused and the dial has landed on a value.
     final atRest =
@@ -381,7 +366,6 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
     rest.target = atRest ? 1 : 0;
 
     // World targets.
-    final floodClock = _floodClock;
     if (current is Selecting) {
       final position = dial.value.clamp(0.0, maxMinutes.toDouble());
       // Crossing the watch face opens the sunrise, even on a held drag.
@@ -411,23 +395,10 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
     }
 
     for (final spring in _springs) {
-      // Reduced motion still crossfades the room change instead of a hard full-screen cut.
-      moving |= _still && spring == day ? _ramp(day, dt / 0.25) : _advance(spring, dt);
-    }
-
-    if (floodClock != null) {
-      final next = floodClock + dt;
-      _floodClock = next >= _floodEnd ? null : next;
-      scene.flood = switch (next) {
-        _ when next >= _floodEnd => 0,
-        // Reduced motion: no rising wave and no hard flash; the flood fades in, holds, fades out.
-        _ when _still && next < 0.3 => 2 - next / 0.3,
-        _ when _still => next < _floodHold ? 1 : 1 + (next - _floodHold) / (_floodEnd - _floodHold),
-        _ when next < _floodRise => 1 - math.pow(1 - next / _floodRise, 3).toDouble(),
-        _ when next < _floodHold => 1,
-        _ => 1 + (next - _floodHold) / (_floodEnd - _floodHold),
-      };
-      moving = true;
+      // Keep mode changes soft even when the water is still.
+      moving |= _still && (spring == day || spring == ember || spring == dusk)
+          ? _ramp(spring, dt / 0.25)
+          : _advance(spring, dt);
     }
 
     if (scene.ghost case final ghost?) {
@@ -436,16 +407,13 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
       moving |= scene.ghost != null;
     }
 
-    // Keep the lighting, star drift and impulse phase frozen on pause.
-    final running = current is Running && !_still;
-    moving |= running;
-    final phase = ((signed ?? 0) % 1000) / 1000;
+    // The current moves independently of the clock and freezes on pause.
+    moving |= current is Running && !_still;
     if (!_still && current is! Paused) {
       scene.time += dt;
       scene.drift += dt * (readout.day ? -1 : 1);
     }
     scene
-      ..ripple = running ? math.sin(phase * math.pi) * math.exp(-phase * 5) * 4.5 : 0
       ..minute = minuteFraction(signed ?? 0, still: _still)
       ..dusk = dusk.value
       ..ember = ember.value
@@ -521,7 +489,6 @@ class _StageState extends State<Stage> with SingleTickerProviderStateMixin, Widg
   }
 
   void _celebrate() {
-    _floodClock = 0;
     HapticFeedback.heavyImpact();
     Future.delayed(const Duration(milliseconds: 140), HapticFeedback.heavyImpact);
     Future.delayed(const Duration(milliseconds: 280), HapticFeedback.heavyImpact);
