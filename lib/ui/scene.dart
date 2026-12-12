@@ -295,7 +295,8 @@ final class ScenePainter extends CustomPainter {
         include: changed == null ? null : (i) => !changed[i],
       );
     }
-    if (ghost != null) {
+    // Stop before a compressed outline degenerates into a horizontal line.
+    if (ghost != null && roll > 0.05) {
       _glyphs(
         canvas,
         s.hero,
@@ -305,7 +306,7 @@ final class ScenePainter extends CustomPainter {
         body: s.body,
         sx: squashX,
         sy: squashY * roll,
-        paint: Paint()..shader = _shader(size, g, 1, math.sqrt(roll)),
+        paint: Paint()..shader = _shader(size, g, 1, math.sqrt(roll) * ((roll - 0.05) * 5).clamp(0.0, 1.0)),
         include: changed == null ? null : (i) => changed[i],
         slotScale: fit.scale,
       );
@@ -315,8 +316,8 @@ final class ScenePainter extends CustomPainter {
   void _depart(Canvas canvas, Size size, Geometry g, Ghost ghost) {
     final travel = g.referenceHeight * 0.55;
     final p = ghost.roll;
-    final alpha = math.sqrt(1 - p);
-    if (alpha < 0.01) return;
+    if (p >= 0.95) return;
+    final alpha = math.sqrt(1 - p) * ((0.95 - p) * 5).clamp(0.0, 1.0);
     final changed = ghost.changed;
     final center = g.heroCenter.translate(0, ghost.offset);
     _glyphs(

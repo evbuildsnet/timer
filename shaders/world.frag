@@ -75,7 +75,8 @@ void main() {
   float front = mix(-0.1,end+0.1,uDay) - radius;
   float sun = uStill > 0.5 ? uDay : smoothstep(-0.045,0.045,front);
   float dawn = min(uFlood,2.0-uFlood);
-  float flash = uStill > 0.5 ? dawn : smoothstep(-0.08,0.08,mix(-0.1,end+0.1,dawn)-radius);
+  float burst = mix(-0.32,end+0.32,dawn)-radius;
+  float flash = uStill > 0.5 ? dawn : smoothstep(-0.32,0.32,burst);
   float dusk = uDusk;
   float heat = uEmber;
   float hue = 0.5+0.5*sin(x*3.4 + t*0.32 + 1.7*a);
@@ -139,7 +140,13 @@ void main() {
     }
     vec3 color = mix(night,day,sun);
     if (uStill < 0.5) color += vec3(0.85,0.46,0.25)*glow(front*85.0);
-    color = mix(color, vec3(0.74,0.04,0.12)+vec3(0.1,0.17,0.03)*glow(radius*2.6)+ribbons*0.3,flash);
+    if (flash > 0.0) {
+      // At zero the outgoing wave leaves a warm afterglow in the sky.
+      float horizon = q.y - 0.09*a - 0.05*b;
+      vec3 flare = mix(vec3(0.43,0.009,0.09),vec3(0.98,0.14,0.085),glow(horizon*1.9));
+      flare += vec3(0.12,0.22,0.025)*glow(horizon*9.0);
+      color = mix(color,flare+ribbons*0.27,flash);
+    }
     color *= 1.0-0.34*uDim*(1.0-sun);
     color += (hash(floor(p*2.0))-0.5)*0.024;
     fragColor = vec4(color,1.0);
@@ -178,7 +185,10 @@ void main() {
     ink = vec3(0.96,0.98,1.0);
     plum = vec3(0.25,0.025,0.08);
   }
-  ink = mix(ink,plum,step(0.5,sun));
-  ink = mix(ink,vec3(1.0,0.98,0.86),step(0.5,flash));
+  // The watch is one object. Switch the whole silhouette as the sun
+  // reaches its pivot so the moving rim cannot bisect the hand.
+  float dayInk = uMode > 2.5 ? step(0.10,uDay) : step(0.5,sun);
+  ink = mix(ink,plum,dayInk);
+  ink = mix(ink,vec3(1.0,0.98,0.86),flash);
   fragColor = vec4(ink*uAlpha,uAlpha);
 }
